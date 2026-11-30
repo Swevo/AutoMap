@@ -29,6 +29,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 ### Fixed
 
 - **Constructor mapping skipped enum, nested, and collection conversions (CS1503)** — when the destination was built via its constructor (positional records, primary constructors, `[MapConstructor]`), each argument was emitted as raw `src.X`, so a `UnitKind` → `UnitKindDto` parameter (or a nested mapped type / `List<T>` → `List<TDto>`/array/dictionary) failed to compile with CS1503. Constructor arguments now go through the same conversion logic as object-initializer properties (by-name enum switch, nested `.ToXxx()`, collection/dictionary `Select`), including for `Reverse = true` mappings. Arguments that genuinely can't be converted report AM004 and receive `default`, rather than producing uncompilable generated code.
+- **AM004 analyzer false positives** — `AutoMapAnalyzer` reported AM004 (with an IDE/`dotnet format` code fix that adds `[MapIgnore]`, silently disabling the mapping) on nested properties whose types have their own `[Map]`/`[MapFrom]`/`IMapFrom<T>` registration, and on nullable enum pairs, even though the generator maps both.
 - **Nullable enums** — `E? → E2?` and `E → E2?` pairs are now mapped by name (a `null` source maps to `null`) on both the initializer and constructor paths; previously they were skipped with AM004.
 
 - **MIGRATION.md** — the "what AutoMap.Generator doesn't support" table incorrectly listed `IQueryable` projection (`ProjectTo<T>`) as unsupported; it has been supported since v1.12.0 via `GenerateProjection = true`.

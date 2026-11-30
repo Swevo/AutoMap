@@ -49,6 +49,47 @@ public sealed record OrderDto(int Id, string Client);"
     }
 
     [Fact]
+    public async Task AM004_NotReported_ForRegisteredNestedMappingOrNullableEnums()
+    {
+        var project = CreateProject(new Dictionary<string, string>
+        {
+            ["AutoMapStubs.cs"] = AutoMapStubs,
+            ["Types.cs"] = @"
+namespace MyApp;
+
+public enum Kind { A, B }
+public enum KindDto { A, B }
+
+[AutoMap.Map(typeof(AddressDto))]
+public sealed class Address { public string City { get; set; } = """"; }
+public sealed class AddressDto { public string City { get; set; } = """"; }
+
+public sealed class Other { public string X { get; set; } = """"; }
+public sealed class OtherDto { public string X { get; set; } = """"; }
+
+[AutoMap.Map(typeof(OrderDto))]
+public sealed class Order
+{
+    public Address Address { get; set; } = new();
+    public Kind? Kind { get; set; }
+    public Other Other { get; set; } = new();
+}
+
+public sealed class OrderDto
+{
+    public AddressDto Address { get; set; } = new();
+    public KindDto? Kind { get; set; }
+    public OtherDto Other { get; set; } = new();
+}"
+        });
+
+        var diagnostics = await GetDiagnosticsAsync(project, new AutoMapAnalyzer());
+
+        var am004 = Assert.Single(diagnostics, d => d.Id == "AM004");
+        Assert.Contains("'Other'", am004.GetMessage());
+    }
+
+    [Fact]
     public async Task AM005_CodeFix_AddsMapPropertyToClosestMatch()
     {
         var project = CreateProject(new Dictionary<string, string>

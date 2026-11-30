@@ -142,6 +142,9 @@ public sealed class AutoMapAnalyzer : DiagnosticAnalyzer
             // Collection types: generator handles via registered mappings — skip
             if (IsCollection(srcProp.Type) || IsCollection(destProp.Type)) continue;
 
+            // Nested object with its own registered mapping: generator emits src.X?.ToXxx() — skip
+            if (HasRegisteredMapping(srcProp.Type, destProp.Type)) continue;
+
             // Check type compatibility
             bool compatible;
             if (csharp != null)
@@ -468,6 +471,37 @@ public sealed class AutoMapAnalyzer : DiagnosticAnalyzer
 
     private static bool HasAttr(ISymbol symbol, string fqn) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == fqn);
+
+    /// <summary>
+    /// True when <paramref name="src"/> → <paramref name="dest"/> is registered directly on either type
+    /// via [Map]/[MapFrom] (forward or Reverse = true) or IMapFrom&lt;T&gt;, so the generator resolves
+    /// the property as a nested mapping. [MapExternal] registrations can live on any type and aren't
+    /// scanned here; the generator still reports AM004 itself when a nested mapping can't be resolved.
+    /// </summary>
+    private static bool HasRegisteredMapping(ITypeSymbol src, ITypeSymbol dest)
+    {
+        if (src is not INamedTypeSymbol srcNamed || dest is not INamedTypeSymbol destNamed) return false;
+
+        bool Registers(INamedTypeSymbol owner, string attrFqn, INamedTypeSymbol other, bool reverseOnly)
+        {
+            foreach (var a in owner.GetAttributes())
+            {
+                if (a.AttributeClass?.ToDisplayString() != attrFqn || a.ConstructorArguments.Length == 0) continue;
+                if (!SymbolEqualityComparer.Default.Equals(a.ConstructorArguments[0].Value as ITypeSymbol, other)) continue;
+                if (!reverseOnly || a.NamedArguments.Any(na => na.Key == "Reverse" && na.Value.Value is true))
+                    return true;
+            }
+            return false;
+        }
+
+        return Registers(srcNamed, "AutoMap.MapAttribute", destNamed, reverseOnly: false)
+            || Registers(destNamed, "AutoMap.MapFromAttribute", srcNamed, reverseOnly: false)
+            || Registers(destNamed, "AutoMap.MapAttribute", srcNamed, reverseOnly: true)
+            || Registers(srcNamed, "AutoMap.MapFromAttribute", destNamed, reverseOnly: true)
+            || destNamed.AllInterfaces.Any(i =>
+                i.OriginalDefinition.ToDisplayString() == "AutoMap.IMapFrom<TSource>"
+                && SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], srcNamed));
+    }
 
     private static bool IsCollection(ITypeSymbol type)
     {
