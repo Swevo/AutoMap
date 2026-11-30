@@ -916,7 +916,8 @@ namespace MyApp
         Assert.Contains("switch", code);
         Assert.Contains("global::MyApp.OrderStatus.Pending => global::MyApp.OrderStatusDto.Pending", code);
         Assert.Contains("global::MyApp.OrderStatus.Active => global::MyApp.OrderStatusDto.Active", code);
-        Assert.Contains("_ => default", code);
+        Assert.Contains("var unmapped => throw new global::System.ArgumentOutOfRangeException(\"Status\", unmapped,", code);
+        Assert.DoesNotContain("_ => default", code);
     }
 
     [Fact]
@@ -965,9 +966,195 @@ namespace MyApp
 }";
         var result = RunGenerator(source);
 
-        Assert.Contains(result.Diagnostics, d => d.Id == "AM006");
+        Assert.Contains(result.Diagnostics, d => d.Id == "AM006" && d.Severity == DiagnosticSeverity.Warning);
         var code = GetGeneratedSource(result, "AutoMapExtensions.g.cs");
-        Assert.Contains("_ => default", code);
+        Assert.DoesNotContain("SrcStatus.Unknown =>", code);
+        Assert.Contains("var unmapped => throw new global::System.ArgumentOutOfRangeException", code);
+    }
+
+    [Fact]
+    public void Strict_CrossEnum_UnmatchedValue_AM006IsError()
+    {
+        var source = @"
+using AutoMap;
+namespace MyApp
+{
+    public enum Role    { User, Admin, SuperAdmin }
+    public enum RoleDto { User, Admin }
+    public record UserDto(int Id, RoleDto Role);
+    public class User { public int Id { get; set; } public Role Role { get; set; } }
+
+    [MapExternal(typeof(User), typeof(UserDto), Strict = true)]
+    internal static class Mappings { }
+}";
+        var result = RunGenerator(source);
+
+        var am006 = Assert.Single(result.Diagnostics, d => d.Id == "AM006");
+        Assert.Equal(DiagnosticSeverity.Error, am006.Severity);
+        Assert.Contains("SuperAdmin", am006.GetMessage());
+    }
+
+    // ── Constructor mapping with conversions (enum / nullable enum / nested / collection) ──
+
+    private const string UnitModel = @"
+using System;
+using System.Collections.Generic;
+using AutoMap;
+namespace MyApp
+{
+    public enum UnitKind    { Room, WholeProperty }
+    public enum UnitKindDto { Room, WholeProperty }
+";
+
+    [Fact]
+    public void CtorMapping_EnumParam_ConvertsByName_CompilesAndRuns()
+    {
+        var source = UnitModel + @"
+    public sealed class Unit
+    {
+        public Unit(Guid id, string name, UnitKind kind) { Id = id; Name = name; Kind = kind; }
+        public Guid Id { get; }
+        public string Name { get; }
+        public UnitKind Kind { get; }
+    }
+    public sealed record UnitDto(Guid Id, string Name, UnitKindDto Kind);
+
+    [MapExternal(typeof(Unit), typeof(UnitDto))]
+    internal static class ResponseMappings { }
+
+    public static class Probe
+    {
+        public static string Run() => new Unit(Guid.Empty, ""Flat 1"", UnitKind.WholeProperty).ToUnitDto().ToString();
+        public static void Unknown() => new Unit(Guid.Empty, ""x"", (UnitKind)42).ToUnitDto();
+    }
+}";
+        var (result, assembly) = RunGeneratorAndCompile(source);
+
+        var code = GetGeneratedSource(result, "AutoMapExtensions.g.cs");
+        Assert.Contains("new global::MyApp.UnitDto(src.Id, src.Name, src.Kind switch {", code);
+        Assert.Equal(
+            "UnitDto { Id = 00000000-0000-0000-0000-000000000000, Name = Flat 1, Kind = WholeProperty }",
+            InvokeProbe(assembly, "Run"));
+
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => InvokeProbe(assembly, "Unknown"));
+        Assert.Equal("Kind", ex.ParamName);
+        Assert.Equal(42, (int)ex.ActualValue!);
+    }
+
+    [Fact]
+    public void CtorMapping_NullableEnumParam_CompilesAndRuns()
+    {
+        var source = UnitModel + @"
+    public sealed record UnitDto(string Name, UnitKindDto? Kind, UnitKindDto? Fallback);
+
+    [Map(typeof(UnitDto))]
+    public sealed class Unit
+    {
+        public string Name { get; set; } = """";
+        public UnitKind? Kind { get; set; }
+        public UnitKind Fallback { get; set; }
+    }
+
+    public static class Probe
+    {
+        public static string WithValue() => new Unit { Name = ""a"", Kind = UnitKind.WholeProperty, Fallback = UnitKind.Room }.ToUnitDto().ToString();
+        public static string WithNull() => new Unit { Name = ""b"", Kind = null }.ToUnitDto().ToString();
+    }
+}";
+        var (_, assembly) = RunGeneratorAndCompile(source);
+
+        Assert.Equal("UnitDto { Name = a, Kind = WholeProperty, Fallback = Room }", InvokeProbe(assembly, "WithValue"));
+        Assert.Equal("UnitDto { Name = b, Kind = , Fallback = Room }", InvokeProbe(assembly, "WithNull"));
+    }
+
+    [Fact]
+    public void InitializerMapping_NullableEnum_CompilesAndRuns()
+    {
+        var source = UnitModel + @"
+    public class UnitDto { public UnitKindDto? Kind { get; set; } }
+
+    [Map(typeof(UnitDto))]
+    public class Unit { public UnitKind? Kind { get; set; } }
+
+    public static class Probe
+    {
+        public static string Run() => new Unit { Kind = UnitKind.Room }.ToUnitDto().Kind + ""|"" + new Unit().ToUnitDto().Kind;
+    }
+}";
+        var (result, assembly) = RunGeneratorAndCompile(source);
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id == "AM004");
+        Assert.Equal("Room|", InvokeProbe(assembly, "Run"));
+    }
+
+    [Fact]
+    public void CtorMapping_NestedAndCollectionParams_CompilesAndRuns()
+    {
+        var source = UnitModel + @"
+    public sealed record RoomDto(string Name, UnitKindDto Kind);
+    public sealed record UnitDto(string Name, RoomDto Main, List<RoomDto> Rooms, RoomDto[] Spare);
+
+    [Map(typeof(RoomDto))]
+    public class Room { public string Name { get; set; } = """"; public UnitKind Kind { get; set; } }
+
+    [Map(typeof(UnitDto))]
+    public class Unit
+    {
+        public string Name { get; set; } = """";
+        public Room Main { get; set; } = new Room();
+        public List<Room> Rooms { get; set; } = new List<Room>();
+        public List<Room> Spare { get; set; } = new List<Room>();
+    }
+
+    public static class Probe
+    {
+        public static string Run()
+        {
+            var dto = new Unit
+            {
+                Name = ""House"",
+                Main = new Room { Name = ""Lounge"", Kind = UnitKind.WholeProperty },
+                Rooms = new List<Room> { new Room { Name = ""R1"" }, new Room { Name = ""R2"" } },
+                Spare = new List<Room> { new Room { Name = ""S1"" } },
+            }.ToUnitDto();
+            return dto.Main + ""|"" + string.Join("","", dto.Rooms) + ""|"" + dto.Spare[0];
+        }
+    }
+}";
+        var (result, assembly) = RunGeneratorAndCompile(source);
+
+        Assert.DoesNotContain(result.Diagnostics, d => d.Id is "AM004" or "AM005");
+        Assert.Equal(
+            "RoomDto { Name = Lounge, Kind = WholeProperty }|RoomDto { Name = R1, Kind = Room },RoomDto { Name = R2, Kind = Room }|RoomDto { Name = S1, Kind = Room }",
+            InvokeProbe(assembly, "Run"));
+    }
+
+    [Fact]
+    public void CrossEnum_UnmatchedSourceMember_ThrowsInsteadOfDefault()
+    {
+        var source = @"
+using AutoMap;
+namespace MyApp
+{
+    public enum Role    { User, Admin, SuperAdmin }
+    public enum RoleDto { User, Admin }
+    public class UserDto { public RoleDto Role { get; set; } }
+
+    [Map(typeof(UserDto))]
+    public class User { public Role Role { get; set; } }
+
+    public static class Probe
+    {
+        public static string Admin() => new User { Role = Role.Admin }.ToUserDto().Role.ToString();
+        public static void SuperAdmin() => new User { Role = Role.SuperAdmin }.ToUserDto();
+    }
+}";
+        var (result, assembly) = RunGeneratorAndCompile(source);
+
+        Assert.Contains(result.Diagnostics, d => d.Id == "AM006" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Equal("Admin", InvokeProbe(assembly, "Admin"));
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => InvokeProbe(assembly, "SuperAdmin"));
+        Assert.Equal("Role", ex.ParamName);
     }
 
     [Fact]
@@ -2064,6 +2251,46 @@ namespace MyApp
             .RunGeneratorsAndUpdateCompilation(compilation, out _, out _);
 
         return driver.GetRunResult();
+    }
+
+    /// <summary>
+    /// Runs the generator, compiles the user + generated code against the full runtime, asserts
+    /// there are no compile errors, and loads the resulting assembly so generated code can be executed.
+    /// </summary>
+    private static (GeneratorDriverRunResult Result, Assembly Assembly) RunGeneratorAndCompile(string source)
+    {
+        var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+            .Split(Path.PathSeparator)
+            .Select(p => MetadataReference.CreateFromFile(p));
+        var compilation = CSharpCompilation.Create(
+            "RunTest_" + Guid.NewGuid().ToString("N"),
+            new[] { CSharpSyntaxTree.ParseText(source) },
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var driver = CSharpGeneratorDriver
+            .Create(new AutoMapGenerator())
+            .RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
+
+        using var stream = new MemoryStream();
+        var emit = output.Emit(stream);
+        Assert.True(emit.Success, string.Join(Environment.NewLine,
+            emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+
+        return (driver.GetRunResult(), Assembly.Load(stream.ToArray()));
+    }
+
+    private static string? InvokeProbe(Assembly assembly, string method)
+    {
+        try
+        {
+            return assembly.GetType("MyApp.Probe")!.GetMethod(method)!.Invoke(null, null) as string;
+        }
+        catch (TargetInvocationException ex) when (ex.InnerException != null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+            throw;
+        }
     }
 
     private static string GetGeneratedSource(GeneratorDriverRunResult result, string hintName)

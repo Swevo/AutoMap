@@ -629,7 +629,7 @@ namespace AutoMap
 
 ## `Strict = true` — compile-time enforcement
 
-Add `Strict = true` to `[Map]` or `[MapFrom]` to turn mapping warnings into **errors**. AM001 (no properties mapped) and AM004 (type incompatibility) are promoted from warnings to errors:
+Add `Strict = true` to `[Map]`, `[MapFrom]` or `[MapExternal]` to turn mapping warnings into **errors**. AM001 (no properties mapped), AM004 (type incompatibility) and AM006 (unmatched enum member) are promoted from warnings to errors:
 
 ```csharp
 [Map(typeof(OrderDto), Strict = true)]
@@ -657,11 +657,15 @@ Status = src.Status switch
     global::MyApp.OrderStatus.Pending   => global::MyApp.OrderStatusDto.Pending,
     global::MyApp.OrderStatus.Active    => global::MyApp.OrderStatusDto.Active,
     global::MyApp.OrderStatus.Cancelled => global::MyApp.OrderStatusDto.Cancelled,
-    _ => default
+    var unmapped => throw new global::System.ArgumentOutOfRangeException("Status", unmapped, "Value has no matching OrderStatusDto member.")
 },
 ```
 
 Same-type enum properties are mapped directly (`Status = src.Status`) — no switch needed.
+
+The same conversion is applied wherever a value is mapped — object-initializer properties **and constructor parameters** (positional records, primary constructors, `[MapConstructor]`). Nullable enums are supported too (`E? → E2?` and `E → E2?`); a `null` source maps to `null`.
+
+Any value with no destination member — a source member flagged by AM006, or an undefined numeric value such as `(OrderStatus)42` — **throws `ArgumentOutOfRangeException`** instead of silently becoming the destination's zero value. This matters for security-relevant enums such as roles, where falling back to the first member could grant the wrong permissions.
 
 ### `[MapEnum("DestValueName")]` — rename a value
 
@@ -679,13 +683,13 @@ public enum DstStatus { Running, Done }
 
 ### AM006 — unmatched enum member
 
-When a source enum member has no matching destination member and no `[MapEnum]` redirect, **AM006** is reported and the `_ => default` fallback is used so the build succeeds:
+When a source enum member has no matching destination member and no `[MapEnum]` redirect, **AM006** is reported (a warning, or an error with `Strict = true`). The build still succeeds, but mapping that value throws `ArgumentOutOfRangeException` at runtime:
 
 ```csharp
 // ⚠ AM006: Source enum member 'Unknown' on 'SrcStatus' has no matching member in 'DstStatus'.
 public enum SrcStatus { Active, Unknown }
 public enum DstStatus { Active }         // ← no Unknown
-// Generated: _ => default (covers Unknown at runtime)
+// Generated: var unmapped => throw new ArgumentOutOfRangeException(...) (SrcStatus.Unknown throws at runtime)
 ```
 
 ---
@@ -1153,7 +1157,7 @@ AutoMap.Generator ships **twelve built-in diagnostics** that surface problems at
 | AM003 | ❌ Error | The type passed to `[Map]` or `[MapFrom]` could not be resolved |
 | AM004 | ⚠ Warning | A destination property with a matching name was skipped — incompatible types with no registered mapping |
 | AM005 | ⚠ Warning | A required constructor parameter has no matching source property — `default` is emitted. IDE code fix: add `[property: MapProperty("X")]` to the closest-matching source property (when one can be found) |
-| AM006 | ⚠ Warning | A source enum member has no matching destination enum member — `_ => default` fallback used. IDE code fix: add `[MapEnum("X")]`, offered once per destination member |
+| AM006 | ⚠ Warning (❌ Error with `Strict = true`) | A source enum member has no matching destination enum member — mapping that value throws `ArgumentOutOfRangeException`. IDE code fix: add `[MapEnum("X")]`, offered once per destination member |
 | AM007 | ⚠ Warning | `Reverse = true` was requested, but no reverse properties could be generated |
 | AM008 | ⚠ Warning | `GenerateProjection = true` requested, but the mapping needs `?.` or a `switch` expression — not supported in `Expression<Func<,>>`. No projection is emitted for this mapping. IDE code fix: remove `GenerateProjection = true` |
 | AM009 | ℹ Info | AutoMapper `CreateMap<TSource, TDest>()` can be migrated to AutoMap with a `[Map(typeof(TDest))]` attribute |

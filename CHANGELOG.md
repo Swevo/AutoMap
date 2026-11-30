@@ -21,7 +21,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - **`[MapConverter(typeof(Converter), "MethodName")]`** property-level attribute — calls a reusable static conversion method (`Converter.MethodName(src.Prop)`) instead of duplicating the same `[MapWith]` expression across multiple mappings. Bypasses the normal type-compatibility check, like `[MapFormat]`.
 - **`[MapExternal(typeof(Source), typeof(Dest))]`** class-level attribute — registers a mapping between two types you don't own (e.g. types from a NuGet package or another assembly) by placing the attribute on any accessible placeholder type instead of on the source/destination type directly. Supports the same `MethodName`, `Reverse`, and `Strict` options as `[Map]`/`[MapFrom]`.
 
+### Changed
+
+- **Enum → enum mapping now throws on unmapped values instead of returning `default` (behaviour change)** — the generated `switch` previously ended in `_ => default`, so an unmatched source member (AM006) or an undefined numeric value (e.g. `(Role)42`) silently became the destination's zero value — dangerous for security-relevant enums such as roles. The fallback arm is now `var unmapped => throw new ArgumentOutOfRangeException("<Member>", unmapped, ...)`. Unmatched declared members are still reported at compile time by AM006, so existing code that compiled without AM006 warnings is unaffected unless it maps undefined numeric values. To restore a fallback for a specific member, redirect it explicitly with `[MapEnum("DestValueName")]`. `[Flags]` combinations that aren't declared members also throw (they previously mapped to `0`).
+- **AM006 is an error under `Strict = true`** — `[Map]`/`[MapFrom]`/`[MapExternal]` with `Strict = true` now promote AM006 (unmatched enum member) from a warning to an error, alongside AM001 and AM004, so a newly added source member can't ship without a matching destination member.
+
 ### Fixed
+
+- **Constructor mapping skipped enum, nested, and collection conversions (CS1503)** — when the destination was built via its constructor (positional records, primary constructors, `[MapConstructor]`), each argument was emitted as raw `src.X`, so a `UnitKind` → `UnitKindDto` parameter (or a nested mapped type / `List<T>` → `List<TDto>`/array/dictionary) failed to compile with CS1503. Constructor arguments now go through the same conversion logic as object-initializer properties (by-name enum switch, nested `.ToXxx()`, collection/dictionary `Select`), including for `Reverse = true` mappings. Arguments that genuinely can't be converted report AM004 and receive `default`, rather than producing uncompilable generated code.
+- **Nullable enums** — `E? → E2?` and `E → E2?` pairs are now mapped by name (a `null` source maps to `null`) on both the initializer and constructor paths; previously they were skipped with AM004.
 
 - **MIGRATION.md** — the "what AutoMap.Generator doesn't support" table incorrectly listed `IQueryable` projection (`ProjectTo<T>`) as unsupported; it has been supported since v1.12.0 via `GenerateProjection = true`.
 

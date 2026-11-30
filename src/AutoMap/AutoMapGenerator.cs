@@ -303,7 +303,7 @@ namespace AutoMap
     private static readonly DiagnosticDescriptor AM006 = new DiagnosticDescriptor(
         "AM006",
         "Enum value has no matching destination enum member",
-        "Source enum member '{0}' on '{1}' has no matching member in destination enum '{2}' — the `_ => default` fallback will be used. Fix: add `[MapEnum(\"DestValueName\")]` above `{0}` (e.g. `[MapEnum(\"Active\")] {0}`), or add a same-named member to '{2}'.",
+        "Source enum member '{0}' on '{1}' has no matching member in destination enum '{2}' — that value will throw ArgumentOutOfRangeException at runtime. Fix: add `[MapEnum(\"DestValueName\")]` above `{0}` (e.g. `[MapEnum(\"Active\")] {0}`), or add a same-named member to '{2}'.",
         "AutoMap",
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
@@ -348,6 +348,12 @@ namespace AutoMap
         "Property '{0}' on '{1}' was skipped because '{2}' on '{3}' has an incompatible type. Fix: add `[MapIgnore]` above `{0}`, or add `[MapWith(\"src.{2}.ToString()\")]` for a custom conversion.",
         "AutoMap", DiagnosticSeverity.Error, isEnabledByDefault: true,
         helpLinkUri: "https://github.com/Swevo/AutoMap.Generator#am004");
+
+    private static readonly DiagnosticDescriptor AM006_Strict = new DiagnosticDescriptor(
+        "AM006", "Enum value has no matching destination enum member",
+        "Source enum member '{0}' on '{1}' has no matching member in destination enum '{2}' — that value will throw ArgumentOutOfRangeException at runtime. Fix: add `[MapEnum(\"DestValueName\")]` above `{0}` (e.g. `[MapEnum(\"Active\")] {0}`), or add a same-named member to '{2}'.",
+        "AutoMap", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        helpLinkUri: "https://github.com/Swevo/AutoMap.Generator#am006");
 
     // ── Initialize ────────────────────────────────────────────────────────────
 
@@ -716,20 +722,7 @@ namespace AutoMap
                 continue;
             }
 
-            // Check type compatibility
-            var csharp = compilation as Microsoft.CodeAnalysis.CSharp.CSharpCompilation;
-            bool typeCompatible;
-            if (csharp != null)
-            {
-                var conv = csharp.ClassifyConversion(srcProp.Type, destProp.Type);
-                typeCompatible = conv.IsIdentity || conv.IsImplicit;
-            }
-            else
-            {
-                var srcTypeFqn  = srcProp.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
-                var destTypeFqn = destProp.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
-                typeCompatible = srcTypeFqn == destTypeFqn;
-            }
+            bool typeCompatible = IsTypeCompatible(compilation, srcProp.Type, destProp.Type);
 
             if (mapFormatStr != null)
             {
@@ -775,17 +768,10 @@ namespace AutoMap
 
                 mappings.Add(new PropertyMapping(destProp.Name, lookupName, finalExpr));
             }
-            else if (srcProp.Type.TypeKind == TypeKind.Enum
-                  && destProp.Type.TypeKind == TypeKind.Enum
-                  && srcProp.Type is INamedTypeSymbol srcEnum
-                  && destProp.Type is INamedTypeSymbol destEnum)
+            else if (TryBuildEnumConversion($"src.{lookupName}", srcProp.Type, destProp.Type, diagnostics) is { } enumConversion)
             {
-                var switchExpr = BuildEnumSwitchExpression(
-                    $"src.{lookupName}", srcEnum, destEnum,
-                    destEnum.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    diagnostics);
                 mappings.Add(new PropertyMapping(destProp.Name, lookupName,
-                    WrapWhen(switchExpr, mapWhenCond, mapWhenFallback)));
+                    WrapWhen(enumConversion, mapWhenCond, mapWhenFallback)));
             }
             else
             {
@@ -841,7 +827,8 @@ namespace AutoMap
                     }
                     else
                     {
-                        ctorBuilder.Add(new CtorParamMapping(param.Name, matchedProp.Name));
+                        ctorBuilder.Add(BuildCtorParamMapping(param, matchedProp, compilation, diagnostics,
+                            destSymbol.Name, sourceSymbol.Name));
                         ctorParamNames.Add(matchedProp.Name);
                     }
                 }
@@ -854,6 +841,7 @@ namespace AutoMap
                     if (!ctorParamNames.Contains(pm.SourcePropertyName))
                         filtered.Add(pm);
                 mappings = filtered;
+                unresolvedProperties = RemoveCtorCovered(unresolvedProperties, ctorParamNames);
             }
         }
 
@@ -864,7 +852,7 @@ namespace AutoMap
             sourceFqn, destFqn, effectiveMethod,
             mappings.ToImmutable(),
             unresolvedProperties.ToImmutable(),
-            diagnostics.ToImmutable(),
+            DistinctDiagnostics(diagnostics),
             sourceSymbol.IsValueType,
             ctorParams,
             trimStrings,
@@ -933,36 +921,15 @@ namespace AutoMap
             if (!reverseLookup.TryGetValue(destProp.Name, out var reverseInfo) || reverseInfo.SkipReverse) continue;
             if (!sourceProps.TryGetValue(reverseInfo.SourcePropertyName, out var srcProp)) continue;
 
-            var csharp = compilation as Microsoft.CodeAnalysis.CSharp.CSharpCompilation;
-            bool typeCompatible;
-            if (csharp != null)
-            {
-                var conv = csharp.ClassifyConversion(srcProp.Type, destProp.Type);
-                typeCompatible = conv.IsIdentity || conv.IsImplicit;
-            }
-            else
-            {
-                var srcTypeFqn = srcProp.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
-                var destTypeFqn = destProp.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
-                typeCompatible = srcTypeFqn == destTypeFqn;
-            }
-
-            if (typeCompatible)
+            if (IsTypeCompatible(compilation, srcProp.Type, destProp.Type))
             {
                 var finalExpr = trimStrings && IsStringType(destProp.Type)
                     ? $"src.{srcProp.Name}?.Trim()"
                     : null;
                 mappings.Add(new PropertyMapping(destProp.Name, srcProp.Name, finalExpr));
             }
-            else if (srcProp.Type.TypeKind == TypeKind.Enum
-                  && destProp.Type.TypeKind == TypeKind.Enum
-                  && srcProp.Type is INamedTypeSymbol srcEnum
-                  && destProp.Type is INamedTypeSymbol destEnum)
+            else if (TryBuildEnumConversion($"src.{srcProp.Name}", srcProp.Type, destProp.Type, diagnostics) is { } switchExpr)
             {
-                var switchExpr = BuildEnumSwitchExpression(
-                    $"src.{srcProp.Name}", srcEnum, destEnum,
-                    destEnum.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-                    diagnostics);
                 mappings.Add(new PropertyMapping(destProp.Name, srcProp.Name, switchExpr));
             }
             else
@@ -1016,7 +983,8 @@ namespace AutoMap
                     }
                     else
                     {
-                        ctorBuilder.Add(new CtorParamMapping(param.Name, matchedProp.Name));
+                        ctorBuilder.Add(BuildCtorParamMapping(param, matchedProp, compilation, diagnostics,
+                            reverseDestSymbol.Name, reverseSourceSymbol.Name));
                         ctorParamNames.Add(matchedProp.Name);
                     }
                 }
@@ -1028,6 +996,7 @@ namespace AutoMap
                     if (!ctorParamNames.Contains(pm.SourcePropertyName))
                         filtered.Add(pm);
                 mappings = filtered;
+                unresolvedProperties = RemoveCtorCovered(unresolvedProperties, ctorParamNames);
             }
         }
 
@@ -1037,13 +1006,113 @@ namespace AutoMap
             sourceFqn, destFqn, methodName,
             mappings.ToImmutable(),
             unresolvedProperties.ToImmutable(),
-            diagnostics.ToImmutable(),
+            DistinctDiagnostics(diagnostics),
             reverseSourceSymbol.IsValueType,
             ctorParams,
             trimStrings,
             isStrict,
             reverse: true,
             matchedMembers: matchedMembers);
+    }
+
+    // ── Shared member-conversion helpers (initializer and constructor paths) ──
+
+    private static bool IsTypeCompatible(Compilation compilation, ITypeSymbol srcType, ITypeSymbol destType)
+    {
+        if (compilation is Microsoft.CodeAnalysis.CSharp.CSharpCompilation csharp)
+        {
+            var conv = csharp.ClassifyConversion(srcType, destType);
+            return conv.IsIdentity || conv.IsImplicit;
+        }
+
+        var srcTypeFqn = srcType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
+        var destTypeFqn = destType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat).TrimEnd('?');
+        return srcTypeFqn == destTypeFqn;
+    }
+
+    /// <summary>
+    /// Builds a by-name enum conversion for <c>E1 → E2</c>, <c>E1 → E2?</c> and <c>E1? → E2?</c>.
+    /// Returns null when the pair isn't a convertible enum pair (including <c>E1? → E2</c>, where
+    /// a null source value would have nowhere to go).
+    /// </summary>
+    private static string? TryBuildEnumConversion(
+        string srcAccessExpr,
+        ITypeSymbol srcType,
+        ITypeSymbol destType,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics)
+    {
+        var srcEnum = UnwrapEnum(srcType, out var srcNullable);
+        var destEnum = UnwrapEnum(destType, out var destNullable);
+        if (srcEnum == null || destEnum == null) return null;
+        if (srcNullable && !destNullable) return null;
+
+        return BuildEnumSwitchExpression(srcAccessExpr, srcEnum, destEnum,
+            destEnum.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), srcNullable, diagnostics);
+    }
+
+    internal static INamedTypeSymbol? UnwrapEnum(ITypeSymbol type, out bool isNullable)
+    {
+        isNullable = false;
+        if (type is INamedTypeSymbol named
+            && named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            && named.TypeArguments.Length == 1)
+        {
+            isNullable = true;
+            type = named.TypeArguments[0];
+        }
+        return type.TypeKind == TypeKind.Enum ? type as INamedTypeSymbol : null;
+    }
+
+    /// <summary>
+    /// Maps one constructor parameter from its matched source property using the same conversion
+    /// rules as the object-initializer path: direct/implicit, enum switch, or a deferred
+    /// nested/collection/dictionary mapping resolved later in <see cref="GenerateSource"/>.
+    /// </summary>
+    private static CtorParamMapping BuildCtorParamMapping(
+        IParameterSymbol param,
+        IPropertySymbol srcProp,
+        Compilation compilation,
+        ImmutableArray<DiagnosticInfo>.Builder diagnostics,
+        string destTypeName,
+        string srcTypeName)
+    {
+        if (IsTypeCompatible(compilation, srcProp.Type, param.Type))
+            return new CtorParamMapping(param.Name, srcProp.Name);
+
+        if (TryBuildEnumConversion($"src.{srcProp.Name}", srcProp.Type, param.Type, diagnostics) is { } enumExpr)
+            return new CtorParamMapping(param.Name, srcProp.Name, customExpression: enumExpr);
+
+        if (BuildUnresolvedProperty(param.Name, srcProp.Name, srcProp.Type, param.Type) is { } unresolved)
+            return new CtorParamMapping(param.Name, srcProp.Name, unresolved: unresolved);
+
+        // Truly incompatible (e.g. collection → scalar) — report AM004 and pass default.
+        diagnostics.Add(new DiagnosticInfo("AM004",
+            ImmutableArray.Create(param.Name, destTypeName, srcProp.Name, srcTypeName)));
+        return new CtorParamMapping(param.Name, null);
+    }
+
+    private static ImmutableArray<UnresolvedProperty>.Builder RemoveCtorCovered(
+        ImmutableArray<UnresolvedProperty>.Builder unresolved, HashSet<string> ctorSourceNames)
+    {
+        var filtered = ImmutableArray.CreateBuilder<UnresolvedProperty>();
+        foreach (var up in unresolved)
+            if (!ctorSourceNames.Contains(up.SourcePropertyName))
+                filtered.Add(up);
+        return filtered;
+    }
+
+    /// <summary>
+    /// The initializer and constructor paths can both inspect the same member (e.g. a positional
+    /// record property), so collapse identical diagnostics to avoid duplicate reports.
+    /// </summary>
+    private static ImmutableArray<DiagnosticInfo> DistinctDiagnostics(ImmutableArray<DiagnosticInfo>.Builder diagnostics)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = ImmutableArray.CreateBuilder<DiagnosticInfo>(diagnostics.Count);
+        foreach (var d in diagnostics)
+            if (seen.Add(d.Id + "\u0001" + string.Join("\u0001", d.Args)))
+                result.Add(d);
+        return result.ToImmutable();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
@@ -1182,65 +1251,86 @@ namespace AutoMap
             destMap[m.DestFqn] = m.MethodName;
         }
 
-        // Resolve deferred (nested / collection) properties
+        // Resolve deferred (nested / collection) properties and constructor arguments
         bool needsLinq = false;
         var resolvedExtras = new Dictionary<MappingInfo, List<(string DestProp, string Expr)>>();
+        var resolvedCtorArgs = new Dictionary<MappingInfo, List<string>>();
+
+        string? ResolveDeferred(UnresolvedProperty up)
+        {
+            if (up.IsDictionary && up.SourceElementFqn != null && up.DestElementFqn != null)
+            {
+                needsLinq = true;
+                if (up.SourceElementFqn == up.DestElementFqn)
+                {
+                    // Same value type — copy pairs into the destination dictionary shape
+                    return $"src.{up.SourcePropertyName}?.ToDictionary(kv => kv.Key, kv => kv.Value)";
+                }
+                if (knownMappings.TryGetValue(up.SourceElementFqn, out var vdm) &&
+                    vdm.TryGetValue(up.DestElementFqn, out var vmethod))
+                {
+                    return $"src.{up.SourcePropertyName}?.ToDictionary(kv => kv.Key, kv => kv.Value.{vmethod}())";
+                }
+            }
+            else if (up.IsCollection && up.SourceElementFqn != null && up.DestElementFqn != null)
+            {
+                if (knownMappings.TryGetValue(up.SourceElementFqn, out var dm) &&
+                    dm.TryGetValue(up.DestElementFqn, out var method))
+                {
+                    needsLinq = true;
+                    return up.DestCollectionKind == "Array"
+                        ? $"src.{up.SourcePropertyName}?.Select(x => x.{method}()).ToArray()"
+                        : $"src.{up.SourcePropertyName}?.Select(x => x.{method}()).ToList()";
+                }
+            }
+            else if (!up.IsCollection)
+            {
+                if (knownMappings.TryGetValue(up.SourceTypeFqn, out var dm) &&
+                    dm.TryGetValue(up.DestTypeFqn, out var method))
+                {
+                    return $"src.{up.SourcePropertyName}?.{method}()";
+                }
+            }
+            return null;
+        }
 
         foreach (var m in mappings)
         {
             if (string.IsNullOrEmpty(m.SourceFqn)) continue;
             var extras = new List<(string, string)>();
+            var am004 = m.IsStrict ? AM004_Strict : AM004;
 
             foreach (var up in m.UnresolvedProperties)
             {
-                string? expr = null;
-
-                if (up.IsDictionary && up.SourceElementFqn != null && up.DestElementFqn != null)
-                {
-                    needsLinq = true;
-                    if (up.SourceElementFqn == up.DestElementFqn)
-                    {
-                        // Same value type — copy pairs into the destination dictionary shape
-                        expr = $"src.{up.SourcePropertyName}?.ToDictionary(kv => kv.Key, kv => kv.Value)";
-                    }
-                    else if (knownMappings.TryGetValue(up.SourceElementFqn, out var vdm) &&
-                             vdm.TryGetValue(up.DestElementFqn, out var vmethod))
-                    {
-                        expr = $"src.{up.SourcePropertyName}?.ToDictionary(kv => kv.Key, kv => kv.Value.{vmethod}())";
-                    }
-                }
-                else if (up.IsCollection && up.SourceElementFqn != null && up.DestElementFqn != null)
-                {
-                    if (knownMappings.TryGetValue(up.SourceElementFqn, out var dm) &&
-                        dm.TryGetValue(up.DestElementFqn, out var method))
-                    {
-                        needsLinq = true;
-                        expr = up.DestCollectionKind == "Array"
-                            ? $"src.{up.SourcePropertyName}?.Select(x => x.{method}()).ToArray()"
-                            : $"src.{up.SourcePropertyName}?.Select(x => x.{method}()).ToList()";
-                    }
-                }
-                else if (!up.IsCollection)
-                {
-                    if (knownMappings.TryGetValue(up.SourceTypeFqn, out var dm) &&
-                        dm.TryGetValue(up.DestTypeFqn, out var method))
-                    {
-                        expr = $"src.{up.SourcePropertyName}?.{method}()";
-                    }
-                }
-
+                var expr = ResolveDeferred(up);
                 if (expr != null)
                     extras.Add((up.DestPropertyName, expr));
                 else
-                {
-                    var am004 = m.IsStrict ? AM004_Strict : AM004;
                     spc.ReportDiagnostic(Diagnostic.Create(am004, null,
                         up.DestPropertyName, SimpleName(m.DestFqn),
                         up.SourcePropertyName, SimpleName(m.SourceFqn)));
-                }
             }
 
             resolvedExtras[m] = extras;
+
+            var ctorArgs = new List<string>(m.CtorParams.Length);
+            foreach (var p in m.CtorParams)
+            {
+                if (p.Unresolved != null)
+                {
+                    var expr = ResolveDeferred(p.Unresolved);
+                    if (expr == null)
+                        spc.ReportDiagnostic(Diagnostic.Create(am004, null,
+                            p.ParamName, SimpleName(m.DestFqn),
+                            p.Unresolved.SourcePropertyName, SimpleName(m.SourceFqn)));
+                    ctorArgs.Add(expr ?? "default");
+                }
+                else
+                {
+                    ctorArgs.Add(CtorArgExpression(p));
+                }
+            }
+            resolvedCtorArgs[m] = ctorArgs;
         }
 
         foreach (var m in mappings)
@@ -1261,8 +1351,9 @@ namespace AutoMap
                 {
                     "AM002" => AM002,
                     "AM003" => AM003,
+                    "AM004" => m.IsStrict ? AM004_Strict : AM004,
                     "AM005" => AM005,
-                    "AM006" => AM006,
+                    "AM006" => m.IsStrict ? AM006_Strict : AM006,
                     "AM007" => AM007,
                     "AM012" => AM012,
                     _ => AM001
@@ -1321,8 +1412,7 @@ namespace AutoMap
             if (m.UseConstructor)
             {
                 // Emit: var result = new Dest(src.A, src.B, ...)
-                var ctorArgs = string.Join(", ", m.CtorParams.Select(p =>
-                    p.SourcePropertyName != null ? $"src.{p.SourcePropertyName}" : "default"));
+                var ctorArgs = string.Join(", ", resolvedCtorArgs[m]);
                 if (hasInitProps)
                 {
                     sb.AppendLine($"            var result = new {m.DestFqn}({ctorArgs})");
@@ -1428,8 +1518,7 @@ namespace AutoMap
                 foreach (var (dp, expr) in extras)
                     assignments.Add((dp, expr));
 
-            var ctorArgExprs = m.CtorParams.Select(p =>
-                p.SourcePropertyName != null ? $"src.{p.SourcePropertyName}" : "default").ToList();
+            var ctorArgExprs = resolvedCtorArgs[m];
 
             // Expression<Func<,>> lambdas cannot contain the null-conditional operator (?.),
             // a switch expression, or a reference to another generated mapping method — reject those.
@@ -1584,8 +1673,7 @@ namespace AutoMap
 
         if (m.UseConstructor)
         {
-            var ctorArgs = string.Join(", ", m.CtorParams.Select(p =>
-                p.SourcePropertyName != null ? $"src.{p.SourcePropertyName}" : "default"));
+            var ctorArgs = string.Join(", ", m.CtorParams.Select(CtorArgExpression));
             if (hasInitProps)
             {
                 sb.Append("    var result = new ").Append(destSimple).Append('(').Append(ctorArgs).Append(")\n");
@@ -1653,13 +1741,23 @@ namespace AutoMap
     private static string? WrapWhen(string expr, string? condition, string? fallback) =>
         condition != null ? $"{condition} ? {expr} : {fallback ?? "default"}" : expr;
 
+    private static string CtorArgExpression(CtorParamMapping p) =>
+        p.CustomExpression ?? (p.SourcePropertyName != null ? $"src.{p.SourcePropertyName}" : "default");
+
     // ── Enum mapping helper ───────────────────────────────────────────────────
 
+    /// <summary>
+    /// Emits a by-name <c>switch</c> from <paramref name="srcEnum"/> to <paramref name="destEnum"/>.
+    /// Any value without a destination member — an unmatched source member (AM006) or an undefined
+    /// numeric value such as <c>(Role)42</c> — throws <see cref="ArgumentOutOfRangeException"/>
+    /// rather than silently becoming the destination's zero value.
+    /// </summary>
     private static string BuildEnumSwitchExpression(
         string srcAccessExpr,
         INamedTypeSymbol srcEnum,
         INamedTypeSymbol destEnum,
         string destEnumFqn,
+        bool srcIsNullable,
         ImmutableArray<DiagnosticInfo>.Builder diagnostics)
     {
         var srcEnumFqn = srcEnum.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -1695,13 +1793,18 @@ namespace AutoMap
             {
                 diagnostics.Add(new DiagnosticInfo("AM006",
                     ImmutableArray.Create(f.Name, srcEnum.Name, destEnum.Name)));
-                continue; // unmatched — covered by _ => default
+                continue; // unmatched — falls through to the throwing arm
             }
 
             sb.Append($"{srcEnumFqn}.{f.Name} => {destEnumFqn}.{destValueName}, ");
         }
 
-        sb.Append("_ => default }");
+        if (srcIsNullable)
+            sb.Append($"null => ({destEnumFqn}?)null, ");
+
+        var memberName = srcAccessExpr.StartsWith("src.") ? srcAccessExpr.Substring("src.".Length) : srcAccessExpr;
+        sb.Append($"var unmapped => throw new global::System.ArgumentOutOfRangeException(\"{memberName}\", unmapped, ");
+        sb.Append($"\"Value has no matching {destEnum.Name} member.\") }}");
         return sb.ToString();
     }
 
@@ -1885,8 +1988,14 @@ internal sealed class CtorParamMapping
 {
     public string ParamName { get; }       // C# param name (as declared)
     public string? SourcePropertyName { get; } // null → no match → emit default
-    public CtorParamMapping(string paramName, string? sourcePropertyName)
+    /// <summary>When non-null, emitted verbatim as the argument (e.g. an enum switch expression).</summary>
+    public string? CustomExpression { get; }
+    /// <summary>When non-null, the argument is a nested/collection/dictionary mapping resolved in GenerateSource.</summary>
+    public UnresolvedProperty? Unresolved { get; }
+    public CtorParamMapping(string paramName, string? sourcePropertyName,
+        string? customExpression = null, UnresolvedProperty? unresolved = null)
     {
         ParamName = paramName; SourcePropertyName = sourcePropertyName;
+        CustomExpression = customExpression; Unresolved = unresolved;
     }
 }

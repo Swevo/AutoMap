@@ -36,7 +36,7 @@ public sealed class AutoMapAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor AM006 = new(
         id: "AM006",
         title: "Enum value has no matching destination enum member",
-        messageFormat: "Source enum member '{0}' on '{1}' has no matching member in destination enum '{2}' — the `_ => default` fallback will be used. Fix: add `[MapEnum(\"DestValueName\")]` above `{0}` (e.g. `[MapEnum(\"Active\")] {0}`), or add a same-named member to '{2}'.",
+        messageFormat: "Source enum member '{0}' on '{1}' has no matching member in destination enum '{2}' — that value will throw ArgumentOutOfRangeException at runtime. Fix: add `[MapEnum(\"DestValueName\")]` above `{0}` (e.g. `[MapEnum(\"Active\")] {0}`), or add a same-named member to '{2}'.",
         category: "AutoMap",
         defaultSeverity: DiagnosticSeverity.Warning,
         isEnabledByDefault: true,
@@ -135,8 +135,9 @@ public sealed class AutoMapAnalyzer : DiagnosticAnalyzer
 
             if (!srcProps.TryGetValue(lookupName, out var srcProp)) continue;
 
-            // Enum-to-enum: generator handles this with switch expressions — skip
-            if (srcProp.Type.TypeKind == TypeKind.Enum && destProp.Type.TypeKind == TypeKind.Enum) continue;
+            // Enum-to-enum (incl. nullable enums): generator handles this with switch expressions — skip
+            if (AutoMapGenerator.UnwrapEnum(srcProp.Type, out _) != null
+                && AutoMapGenerator.UnwrapEnum(destProp.Type, out _) != null) continue;
 
             // Collection types: generator handles via registered mappings — skip
             if (IsCollection(srcProp.Type) || IsCollection(destProp.Type)) continue;
@@ -243,10 +244,11 @@ public sealed class AutoMapAnalyzer : DiagnosticAnalyzer
             }
 
             if (!srcProps.TryGetValue(lookupName, out var srcProp)) continue;
-            if (srcProp.Type.TypeKind != TypeKind.Enum || destProp.Type.TypeKind != TypeKind.Enum) continue;
-            if (SymbolEqualityComparer.Default.Equals(srcProp.Type, destProp.Type)) continue; // identical enum — compatible
+            var srcEnum = AutoMapGenerator.UnwrapEnum(srcProp.Type, out _);
+            var destEnum = AutoMapGenerator.UnwrapEnum(destProp.Type, out _);
+            if (srcEnum == null || destEnum == null) continue;
+            if (SymbolEqualityComparer.Default.Equals(srcEnum, destEnum)) continue; // identical enum — compatible
 
-            if (srcProp.Type is not INamedTypeSymbol srcEnum || destProp.Type is not INamedTypeSymbol destEnum) continue;
             if (!reportedPairs.Add((srcEnum, destEnum))) continue; // avoid duplicate reports for the same enum pair
 
             var destMembers = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase);

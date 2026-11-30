@@ -236,7 +236,7 @@ cfg.CreateMap<OrderStatus, OrderStatusDto>();
 // Status = src.Status switch {
 //     OrderStatus.Pending => OrderStatusDto.Pending,
 //     OrderStatus.Active  => OrderStatusDto.Active,
-//     _ => default
+//     var unmapped => throw new ArgumentOutOfRangeException(...)
 // },
 
 // Rename a value:
