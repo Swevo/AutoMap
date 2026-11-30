@@ -362,7 +362,7 @@ namespace AutoMap
         context.RegisterPostInitializationOutput(ctx =>
         {
             ctx.AddSource("AutoMapAttributes.g.cs", SourceText.From(AttributeSource, Encoding.UTF8));
-            ctx.AddSource("AutoMapInterface.g.cs",  SourceText.From(InterfaceSource,  Encoding.UTF8));
+            ctx.AddSource("AutoMapInterface.g.cs", SourceText.From(InterfaceSource, Encoding.UTF8));
         });
 
         // [Map] — attribute sits on the source type
@@ -442,7 +442,7 @@ namespace AutoMap
             }
 
             var sourceSymbol = isMapFrom ? otherSymbol : decoratedSymbol;
-            var destSymbol   = isMapFrom ? decoratedSymbol : otherSymbol;
+            var destSymbol = isMapFrom ? decoratedSymbol : otherSymbol;
 
             string? methodName = null;
             bool reverse = false;
@@ -452,8 +452,8 @@ namespace AutoMap
             foreach (var na in attr.NamedArguments)
             {
                 if (na.Key == "MethodName") methodName = na.Value.Value as string;
-                if (na.Key == "Reverse"   ) reverse    = na.Value.Value is true;
-                if (na.Key == "Strict"    ) strict     = na.Value.Value is true;
+                if (na.Key == "Reverse") reverse = na.Value.Value is true;
+                if (na.Key == "Strict") strict = na.Value.Value is true;
                 if (na.Key == "GenerateProjection") generateProjection = na.Value.Value is true;
                 if (na.Key == "GenerateUpdate") generateUpdate = na.Value.Value is true;
             }
@@ -506,8 +506,8 @@ namespace AutoMap
             foreach (var na in attr.NamedArguments)
             {
                 if (na.Key == "MethodName") methodName = na.Value.Value as string;
-                if (na.Key == "Reverse"   ) reverse    = na.Value.Value is true;
-                if (na.Key == "Strict"    ) strict     = na.Value.Value is true;
+                if (na.Key == "Reverse") reverse = na.Value.Value is true;
+                if (na.Key == "Strict") strict = na.Value.Value is true;
                 if (na.Key == "GenerateUpdate") generateUpdate = na.Value.Value is true;
             }
 
@@ -557,16 +557,16 @@ namespace AutoMap
         bool generateUpdate = false)
     {
         var sourceFqn = sourceSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        var destFqn   = destSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var destFqn = destSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var effectiveMethod = methodName ?? "To" + destSymbol.Name;
 
         // [TrimStrings] — check on both the source and dest type (either placement works)
         bool trimStrings = HasAttribute(sourceSymbol, "AutoMap.TrimStringsAttribute")
-                        || HasAttribute(destSymbol,   "AutoMap.TrimStringsAttribute");
+                        || HasAttribute(destSymbol, "AutoMap.TrimStringsAttribute");
 
         // [MapNamingConvention] — check on both the source and dest type (either placement works)
         bool namingConvention = HasAttribute(sourceSymbol, "AutoMap.MapNamingConventionAttribute")
-                              || HasAttribute(destSymbol,   "AutoMap.MapNamingConventionAttribute");
+                              || HasAttribute(destSymbol, "AutoMap.MapNamingConventionAttribute");
 
         // Build a lookup of all readable source properties (name → symbol)
         var sourceProps = new Dictionary<string, IPropertySymbol>(StringComparer.OrdinalIgnoreCase);
@@ -604,17 +604,17 @@ namespace AutoMap
             }
         }
 
-        var mappings             = ImmutableArray.CreateBuilder<PropertyMapping>();
+        var mappings = ImmutableArray.CreateBuilder<PropertyMapping>();
         var unresolvedProperties = ImmutableArray.CreateBuilder<UnresolvedProperty>();
-        var diagnostics          = ImmutableArray.CreateBuilder<DiagnosticInfo>();
+        var diagnostics = ImmutableArray.CreateBuilder<DiagnosticInfo>();
 
         // ── XML doc bookkeeping ──────────────────────────────────────────────
         // Human-readable notes describing what happened to each property, surfaced later
         // as an XML doc comment on the generated method (see BuildDocComment).
         var docFlattened = ImmutableArray.CreateBuilder<string>();
         var docDefaulted = ImmutableArray.CreateBuilder<string>();
-        var docIgnored   = ImmutableArray.CreateBuilder<string>();
-        var docCustom    = ImmutableArray.CreateBuilder<string>();
+        var docIgnored = ImmutableArray.CreateBuilder<string>();
+        var docCustom = ImmutableArray.CreateBuilder<string>();
 
         foreach (var destProp in GetAllProperties(destSymbol))
         {
@@ -628,12 +628,12 @@ namespace AutoMap
             if (HasAttribute(destProp, "AutoMap.MapIgnoreAttribute")) { docIgnored.Add(destProp.Name); continue; }
 
             // Collect all per-property control attributes in one pass
-            string? mapWithExpr    = null;
+            string? mapWithExpr = null;
             string? mapDefaultExpr = null;
-            string? mapWhenCond    = null;
+            string? mapWhenCond = null;
             string? mapWhenFallback = null;
             string? srcOverrideName = null;
-            string? mapFormatStr   = null;
+            string? mapFormatStr = null;
             INamedTypeSymbol? mapConverterType = null;
             string? mapConverterMethod = null;
 
@@ -1149,12 +1149,12 @@ namespace AutoMap
     private static UnresolvedProperty? BuildUnresolvedProperty(
         string destPropName, string srcPropName, ITypeSymbol srcType, ITypeSymbol destType)
     {
-        var srcFqn  = srcType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var srcFqn = srcType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         var destFqn = destType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
         // Dictionary<TKey, TValue> mapping — checked before the single-type-arg collection check,
         // since Dictionary<,> also implements IEnumerable<KeyValuePair<,>>.
-        var srcDict  = GetDictionaryTypeArgs(srcType);
+        var srcDict = GetDictionaryTypeArgs(srcType);
         var destDict = GetDictionaryTypeArgs(destType);
         if (srcDict != null && destDict != null && srcDict.Value.KeyFqn == destDict.Value.KeyFqn)
         {
@@ -1165,7 +1165,7 @@ namespace AutoMap
         if (srcDict != null || destDict != null)
             return null; // mixed dictionary/non-dictionary — incompatible
 
-        var srcElemFqn  = GetCollectionElementFqn(srcType);
+        var srcElemFqn = GetCollectionElementFqn(srcType);
         var destElemFqn = GetCollectionElementFqn(destType);
 
         if (srcElemFqn != null && destElemFqn != null)

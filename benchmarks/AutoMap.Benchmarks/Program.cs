@@ -11,20 +11,20 @@ BenchmarkSwitcher.FromAssembly(typeof(MappingBenchmarks).Assembly).Run(args);
 [Map(typeof(OrderDto))]
 public class Order
 {
-    public int      Id       { get; set; }
-    public string   Customer { get; set; } = "";
-    public decimal  Total    { get; set; }
-    public string   Status   { get; set; } = "";
-    public DateTime Created  { get; set; }
+    public int Id { get; set; }
+    public string Customer { get; set; } = "";
+    public decimal Total { get; set; }
+    public string Status { get; set; } = "";
+    public DateTime Created { get; set; }
 }
 
 public class OrderDto
 {
-    public int      Id       { get; set; }
-    public string   Customer { get; set; } = "";
-    public decimal  Total    { get; set; }
-    public string   Status   { get; set; } = "";
-    public DateTime Created  { get; set; }
+    public int Id { get; set; }
+    public string Customer { get; set; } = "";
+    public decimal Total { get; set; }
+    public string Status { get; set; } = "";
+    public DateTime Created { get; set; }
 }
 
 // ─── Mapperly mapper ─────────────────────────────────────────────────────────
@@ -41,11 +41,11 @@ public static class HandWrittenMapper
 {
     public static OrderDto Map(Order src) => new()
     {
-        Id       = src.Id,
+        Id = src.Id,
         Customer = src.Customer,
-        Total    = src.Total,
-        Status   = src.Status,
-        Created  = src.Created,
+        Total = src.Total,
+        Status = src.Status,
+        Created = src.Created,
     };
 }
 
@@ -54,14 +54,14 @@ public static class HandWrittenMapper
 [Map(typeof(CustomerDto))]
 public class Customer
 {
-    public int    Id      { get; set; }
-    public string Name    { get; set; } = "";
-    public string City    { get; set; } = "";
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+    public string City { get; set; } = "";
 }
 
 public class CustomerDto
 {
-    public int    Id   { get; set; }
+    public int Id { get; set; }
     public string Name { get; set; } = "";
     public string City { get; set; } = "";
 }
@@ -69,35 +69,35 @@ public class CustomerDto
 [Map(typeof(LineItemDto))]
 public class LineItem
 {
-    public string Sku      { get; set; } = "";
-    public int    Quantity { get; set; }
-    public decimal Price   { get; set; }
+    public string Sku { get; set; } = "";
+    public int Quantity { get; set; }
+    public decimal Price { get; set; }
 }
 
 public class LineItemDto
 {
-    public string  Sku      { get; set; } = "";
-    public int     Quantity { get; set; }
-    public decimal Price    { get; set; }
+    public string Sku { get; set; } = "";
+    public int Quantity { get; set; }
+    public decimal Price { get; set; }
 }
 
 [Map(typeof(BigOrderDto))]
 public class BigOrder
 {
-    public int               Id       { get; set; }
-    public Customer           Customer { get; set; } = null!;
-    public List<LineItem>     Lines    { get; set; } = new();
-    public decimal            Total    { get; set; }
-    public DateTime           Created  { get; set; }
+    public int Id { get; set; }
+    public Customer Customer { get; set; } = null!;
+    public List<LineItem> Lines { get; set; } = new();
+    public decimal Total { get; set; }
+    public DateTime Created { get; set; }
 }
 
 public class BigOrderDto
 {
-    public int                Id       { get; set; }
-    public CustomerDto        Customer { get; set; } = null!;
-    public List<LineItemDto>  Lines    { get; set; } = new();
-    public decimal            Total    { get; set; }
-    public DateTime           Created  { get; set; }
+    public int Id { get; set; }
+    public CustomerDto Customer { get; set; } = null!;
+    public List<LineItemDto> Lines { get; set; } = new();
+    public decimal Total { get; set; }
+    public DateTime Created { get; set; }
 }
 
 [Mapper]
@@ -124,20 +124,20 @@ public static class HandWrittenBigOrderMapper
 [SimpleJob]
 public class MappingBenchmarks
 {
-    private Order               _order      = null!;
-    private IMapper             _autoMapper = null!;
-    private MapperlyOrderMapper _mapperly   = null!;
+    private Order _order = null!;
+    private IMapper _autoMapper = null!;
+    private MapperlyOrderMapper _mapperly = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _order = new Order
         {
-            Id       = 1,
+            Id = 1,
             Customer = "Acme Corp",
-            Total    = 199.99m,
-            Status   = "Active",
-            Created  = DateTime.UtcNow,
+            Total = 199.99m,
+            Status = "Active",
+            Created = DateTime.UtcNow,
         };
 
         var config = new MapperConfiguration(cfg => cfg.CreateMap<Order, OrderDto>());
@@ -167,21 +167,21 @@ public class MappingBenchmarks
 [SimpleJob]
 public class NestedCollectionMappingBenchmarks
 {
-    private BigOrder                  _order      = null!;
-    private IMapper                   _autoMapper = null!;
-    private MapperlyBigOrderMapper    _mapperly   = null!;
+    private BigOrder _order = null!;
+    private IMapper _autoMapper = null!;
+    private MapperlyBigOrderMapper _mapperly = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _order = new BigOrder
         {
-            Id       = 1,
+            Id = 1,
             Customer = new Customer { Id = 1, Name = "Acme Corp", City = "Springfield" },
-            Lines    = Enumerable.Range(1, 10)
+            Lines = Enumerable.Range(1, 10)
                 .Select(i => new LineItem { Sku = $"SKU-{i}", Quantity = i, Price = 9.99m * i })
                 .ToList(),
-            Total   = 199.99m,
+            Total = 199.99m,
             Created = DateTime.UtcNow,
         };
 
