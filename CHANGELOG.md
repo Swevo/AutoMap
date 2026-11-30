@@ -8,6 +8,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ## [Unreleased]
 
+## [1.17.0] — 2026-11-30
+
 ### Added
 
 - **AM012 diagnostic + code fix (ambiguous `[MapNamingConvention]` matches)** — when separator/case-insensitive matching finds multiple source properties for the same destination property (for example `Customer_Name_Value` and `CustomerNameValue_` both normalizing to `CustomerNameValue`), AutoMap now reports AM012 instead of silently picking one. `AutoMapAnalyzer` re-reports AM012 on the destination property with a real source location, and `AutoMapNamingConventionCodeFixProvider` offers one-click **`[MapProperty("...")]`** actions (one per candidate) so the mapping becomes explicit and deterministic.
